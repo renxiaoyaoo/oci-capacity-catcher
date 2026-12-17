@@ -1,0 +1,35 @@
+import importlib.util, json, sys, tempfile, types, unittest
+from pathlib import Path
+
+# Stub the oci SDK: config validation and error classification need no cloud.
+sys.modules.setdefault("oci", types.ModuleType("oci"))
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("catcher", ROOT / "catcher.py")
+# catcher.py runs its loop at import; load only the pure helpers by
+# executing the definitions above the sentinel check.
+src = (ROOT / "catcher.py").read_text()
+helpers = src.split("\nC = load_config()")[0]
+ns = {'__file__': str(ROOT / 'catcher.py')}
+exec(compile(helpers, "catcher.py", "exec"), ns)
+
+class ClassifyTest(unittest.TestCase):
+    def test_capacity(self):
+        self.assertEqual(ns["classify_error"](500, "InternalError", "Out of host capacity"), "capacity")
+        self.assertEqual(ns["classify_error"](503, "", ""), "capacity")
+    def test_rate_limit(self):
+        self.assertEqual(ns["classify_error"](429, "TooManyRequests", ""), "rate-limit")
+    def test_fatal(self):
+        self.assertEqual(ns["classify_error"](400, "InvalidParameter", "bad image"), "fatal")
+        self.assertEqual(ns["classify_error"](404, "NotAuthorizedOrNotFound", ""), "fatal")
+
+class ConfigTest(unittest.TestCase):
+    def test_missing_keys_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.json"; p.write_text(json.dumps({"shape": "x"}))
+            with self.assertRaises(SystemExit) as ctx:
+                ns["load_config"](str(p))
+            self.assertIn("instance_name", str(ctx.exception))
+
+if __name__ == "__main__":
+    unittest.main()

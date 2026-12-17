@@ -33,3 +33,25 @@ class ConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class DiscoverPickTest(unittest.TestCase):
+    def _load(self):
+        src = (ROOT / "discover.py").read_text()
+        helpers = src.split("def main(")[0]
+        ns = {"__file__": str(ROOT / "discover.py")}
+        exec(compile(helpers, "discover.py", "exec"), ns)
+        return ns
+
+    def test_pick_subnet_skips_private(self):
+        ns = self._load()
+        priv = types.SimpleNamespace(prohibit_public_ip_on_vnic=True)
+        pub = types.SimpleNamespace(prohibit_public_ip_on_vnic=False)
+        self.assertIs(ns["pick_subnet"]([priv, pub]), pub)
+        self.assertIsNone(ns["pick_subnet"]([priv]))
+
+    def test_pick_image_newest(self):
+        ns = self._load()
+        old = types.SimpleNamespace(time_created="2026-01-01")
+        new = types.SimpleNamespace(time_created="2026-06-01")
+        self.assertIs(ns["pick_image"]([old, new]), new)
+        self.assertIsNone(ns["pick_image"]([]))

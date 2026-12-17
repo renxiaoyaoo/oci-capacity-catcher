@@ -7,8 +7,15 @@ implementation using the official OCI Python SDK, with a sentinel-file
 contract for unattended multi-account operation:
   SUCCESS.json  written once the instance exists (launched or found)
   FATAL.txt     written on a non-retryable error; the process exits 2
-Capacity and transient errors retry on an interval; rate limiting backs
-off harder; anything else is fatal so a human looks at it.
+Capacity and transient errors retry on a jittered interval; rate
+limiting (429) backs off progressively; anything else is fatal so a
+human looks at it. To stay under OCI rate limits the existing-instance
+check runs only on the first attempt, every 20 attempts after that,
+and after any launch whose outcome was ambiguous (timeout/connection
+error) -- a definite capacity/429 rejection cannot have created an
+instance, so re-checking then only burns API quota. Startup also
+sleeps a random 0..interval first, so several catchers restarted
+together do not hit the API in lockstep.
 
 Configuration is a JSON file supplied by the deployer (path from
 $CATCHER_CONFIG, default arm_catcher.json beside this script). Required
@@ -17,7 +24,9 @@ ads (list of availability domains), region, account (a label recorded in
 SUCCESS.json). Optional: ocpus and memory_gbs (flex shapes only; omit
 both for fixed shapes such as VM.Standard.E2.1.Micro, which OCI rejects
 if a shape_config is sent), boot_volume_gbs
-(150), interval_seconds (180), oci_config (path, default oci_config
+(150), interval_seconds (180), startup_jitter (true; set false, or
+env CATCHER_STARTUP_JITTER=0, to skip the random startup delay),
+oci_config (path, default oci_config
 beside this script). OCI credentials stay in the deployer's oci_config
 and key files; they are never part of this project.
 """
@@ -61,6 +70,38 @@ def classify_error(status, code, message):
     return 'fatal'
 
 
+def jittered(base, rand=random.uniform):
+    """base seconds with +/-30% jitter, as whole seconds."""
+    return max(1, round(base * rand(0.7, 1.3)))
+
+
+def rate_limit_wait(interval, streak, rand=random.uniform):
+    """Wait after the streak-th consecutive 429 (streak >= 1).
+
+    First 429 waits interval*1.5, each consecutive one doubles it,
+    capped at 900s; +/-30% jitter applies before the cap. A capacity
+    response resets the streak, so isolated 429s stay cheap.
+    """
+    return min(900, jittered(interval * 1.5 * 2 ** (streak - 1), rand))
+
+
+def should_check_existing(attempt, ambiguous):
+    """Whether to list instances before this attempt's launch.
+
+    First attempt, every 20 attempts after that, and whenever the
+    previous launch outcome was ambiguous. Definite rejections
+    (capacity/429) skip the check: no instance can exist from them.
+    """
+    return ambiguous or attempt == 1 or (attempt - 1) % 20 == 0
+
+
+def startup_jitter_enabled(cfg, env=None):
+    env = os.environ if env is None else env
+    if env.get('CATCHER_STARTUP_JITTER', '').lower() in ('0', 'off', 'no', 'false'):
+        return False
+    return cfg.get('startup_jitter', True) is not False
+
+
 C = load_config()
 SENTINEL = os.path.join(BASE, 'SUCCESS.json')
 def log(*a):
@@ -90,13 +131,20 @@ def get_ip(inst):
     return None
 interval = C.get('interval_seconds', 180)
 ads = C['ads']
+if startup_jitter_enabled(C):
+    delay = round(random.uniform(0, interval))
+    if delay:
+        log(f'startup jitter: first attempt in {delay}s'); time.sleep(delay)
 attempt = 0
+rate_limit_streak = 0
+ambiguous = False  # previous launch may have created an instance
 while True:
     attempt += 1
     if os.path.exists(SENTINEL):
         log('sentinel appeared, exit'); break
+    check_failed = False
     try:
-        ex = existing()
+        ex = existing() if should_check_existing(attempt, ambiguous) else []
         if ex:
             i = ex[0]
             log(f"found existing {i.display_name} state={i.lifecycle_state}")
@@ -108,7 +156,16 @@ while True:
                 with open(SENTINEL, 'w') as f: json.dump(info, f, indent=2)
                 log('SUCCESS (existing)', json.dumps(info)); break
     except Exception as e:
+        check_failed = True
         log('existing check err', type(e).__name__, str(e)[:500])
+    if not check_failed and should_check_existing(attempt, ambiguous):
+        ambiguous = False  # verified: nothing ambiguous outstanding
+    if check_failed and ambiguous:
+        # Previous launch may have succeeded and we cannot verify;
+        # launching again could create a duplicate. Wait and re-check.
+        wait = jittered(interval)
+        log(f'cannot verify ambiguous launch, retry check in {wait}s')
+        time.sleep(wait); continue
     ad = ads[(attempt - 1) % len(ads)]
     size = shape_size(C)
     details = oci.core.models.LaunchInstanceDetails(
@@ -152,14 +209,18 @@ while True:
         log(f"attempt {attempt} failed: status={e.status} code={e.code} message={e.message}")
         kind = classify_error(e.status, e.code, e.message)
         if kind == 'capacity':
-            wait = interval + random.randint(0, 10)
+            rate_limit_streak = 0; ambiguous = False
+            wait = jittered(interval)
             log(f'capacity/no-host, retry in {wait}s'); time.sleep(wait); continue
         if kind == 'rate-limit':
-            wait = interval * 2 + random.randint(0, 60)
+            rate_limit_streak += 1; ambiguous = False
+            wait = rate_limit_wait(interval, rate_limit_streak)
             log(f'rate limited, retry in {wait}s'); time.sleep(wait); continue
         with open(os.path.join(BASE, 'FATAL.txt'), 'w') as f:
             f.write(f'{e.status} {e.code} {e.message}\n')
         log('FATAL, stopping'); sys.exit(2)
     except Exception as e:
+        # No definite response: the launch may have been accepted.
+        ambiguous = True
         log('unexpected err', type(e).__name__, str(e)[:800])
-        wait = interval + random.randint(0, 20); time.sleep(wait)
+        wait = jittered(interval); time.sleep(wait)

@@ -40,8 +40,6 @@ class ConfigTest(unittest.TestCase):
                 ns["load_config"](str(p))
             self.assertIn("instance_name", str(ctx.exception))
 
-if __name__ == "__main__":
-    unittest.main()
 
 class DiscoverPickTest(unittest.TestCase):
     def _load(self):
@@ -99,3 +97,58 @@ class DiscoverLookupTest(unittest.TestCase):
             self.assertEqual(ns["fix_key_file"](str(cfg)), str(pem))
             self.assertIn(str(pem), cfg.read_text())
             self.assertIsNone(ns["fix_key_file"](str(cfg)))
+
+class ExistingCheckFrequencyTest(unittest.TestCase):
+    def test_first_and_every_twenty(self):
+        check = ns["should_check_existing"]
+        self.assertTrue(check(1, False))
+        for attempt in range(2, 21):
+            self.assertFalse(check(attempt, False), attempt)
+        self.assertTrue(check(21, False))
+        self.assertFalse(check(22, False))
+        self.assertTrue(check(41, False))
+    def test_ambiguous_always_checks(self):
+        check = ns["should_check_existing"]
+        for attempt in (2, 3, 20, 100):
+            self.assertTrue(check(attempt, True), attempt)
+
+class JitterTest(unittest.TestCase):
+    def test_jitter_range(self):
+        self.assertEqual(ns["jittered"](180, lambda a, b: a), 126)
+        self.assertEqual(ns["jittered"](180, lambda a, b: b), 234)
+        self.assertEqual(ns["jittered"](180, lambda a, b: (a + b) / 2), 180)
+    def test_startup_jitter_toggle(self):
+        enabled = ns["startup_jitter_enabled"]
+        self.assertTrue(enabled({}, {}))
+        self.assertFalse(enabled({"startup_jitter": False}, {}))
+        self.assertFalse(enabled({}, {"CATCHER_STARTUP_JITTER": "0"}))
+        self.assertTrue(enabled({}, {"CATCHER_STARTUP_JITTER": "1"}))
+
+class RateLimitWaitTest(unittest.TestCase):
+    def test_progressive_sequence_and_cap(self):
+        wait = ns["rate_limit_wait"]
+        mid = lambda a, b: (a + b) / 2  # jitter factor 1.0
+        self.assertEqual([wait(180, n, mid) for n in range(1, 7)],
+                         [270, 540, 900, 900, 900, 900])
+    def test_jitter_applies_before_cap(self):
+        wait = ns["rate_limit_wait"]
+        self.assertEqual(wait(180, 1, lambda a, b: a), 189)
+        self.assertEqual(wait(180, 1, lambda a, b: b), 351)
+        self.assertEqual(wait(180, 5, lambda a, b: b), 900)
+    def test_streak_reset_is_cheap_again(self):
+        # Loop resets the streak on a capacity response; the next 429
+        # is streak 1 again, not a continuation of the old sequence.
+        wait = ns["rate_limit_wait"]
+        mid = lambda a, b: (a + b) / 2
+        streak = 0
+        waits = []
+        for kind in ("rate-limit", "rate-limit", "capacity", "rate-limit"):
+            if kind == "capacity":
+                streak = 0
+            else:
+                streak += 1
+                waits.append(wait(180, streak, mid))
+        self.assertEqual(waits, [270, 540, 270])
+
+if __name__ == "__main__":
+    unittest.main()

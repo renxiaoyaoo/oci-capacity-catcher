@@ -51,12 +51,18 @@ they are gitignored if you work inside a clone.
 
    ```sh
    pip install -r requirements.txt
-   python3 discover.py --instance-name my-instance \
-       --ssh-key-file ~/.ssh/id_ed25519.pub
+   python3 discover.py --check   # validate credentials, write nothing
+   python3 discover.py           # write arm_catcher.json
    ```
 
-   This writes `arm_catcher.json` with the discovered OCIDs. Review it;
-   if several subnets exist it picks the first public one and says so.
+   No arguments needed in the common case: credentials are found in
+   `./oci_config` or `~/.oci/config` (a dead `key_file` path is repaired
+   automatically when exactly one `.pem` sits beside the config), the
+   SSH public key in `~/.ssh/id_ed25519.pub` / `id_rsa.pub`, and the
+   instance name defaults to `capacity-catcher-1`. Pass
+   `--instance-name`, `--ssh-key-file`, `--shape`, `--ocpus` or
+   `--memory-gbs` to override. With several public subnets it asks
+   which one in a terminal, else picks the first and says so.
 3. **Run it**: `python3 catcher.py` (or the Docker command below).
    It retries until capacity appears, then writes `SUCCESS.json`.
 

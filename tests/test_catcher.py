@@ -1,4 +1,4 @@
-import importlib.util, json, sys, tempfile, types, unittest
+import importlib.util, json, os, sys, tempfile, types, unittest
 from pathlib import Path
 
 # Stub the oci SDK: config validation and error classification need no cloud.
@@ -55,3 +55,32 @@ class DiscoverPickTest(unittest.TestCase):
         new = types.SimpleNamespace(time_created="2026-06-01")
         self.assertIs(ns["pick_image"]([old, new]), new)
         self.assertIsNone(ns["pick_image"]([]))
+
+class DiscoverLookupTest(unittest.TestCase):
+    def _load(self):
+        src = (ROOT / "discover.py").read_text()
+        helpers = src.split("def main(")[0]
+        ns = {"__file__": str(ROOT / "discover.py")}
+        exec(compile(helpers, "discover.py", "exec"), ns)
+        return ns
+
+    def test_find_oci_config_prefers_local(self):
+        ns = self._load()
+        with tempfile.TemporaryDirectory() as d:
+            local = Path(d) / "oci_config"; local.write_text("x")
+            cwd = os.getcwd(); os.chdir(d)
+            try:
+                self.assertEqual(ns["find_oci_config"](), "oci_config")
+                self.assertEqual(ns["find_oci_config"]("/explicit"), "/explicit")
+            finally:
+                os.chdir(cwd)
+
+    def test_fix_key_file_rewrites_dead_path(self):
+        ns = self._load()
+        with tempfile.TemporaryDirectory() as d:
+            pem = Path(d) / "key.pem"; pem.write_text("x")
+            cfg = Path(d) / "oci_config"
+            cfg.write_text("[DEFAULT]\nkey_file=/nonexistent/key.pem\n")
+            self.assertEqual(ns["fix_key_file"](str(cfg)), str(pem))
+            self.assertIn(str(pem), cfg.read_text())
+            self.assertIsNone(ns["fix_key_file"](str(cfg)))

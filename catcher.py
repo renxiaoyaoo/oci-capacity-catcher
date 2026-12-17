@@ -51,7 +51,11 @@ def log(*a):
     print(datetime.datetime.now(datetime.timezone.utc).isoformat(), *a, flush=True)
 if os.path.exists(SENTINEL):
     log('sentinel exists, already succeeded, exiting'); sys.exit(0)
-cfg = oci.config.from_file(C.get('oci_config') or os.path.join(BASE, 'oci_config'), 'DEFAULT')
+_oci_cfg = C.get('oci_config') or next(
+    (p for p in (os.path.join(BASE, 'oci_config'),
+                 os.path.expanduser('~/.oci/config')) if os.path.exists(p)),
+    os.path.join(BASE, 'oci_config'))
+cfg = oci.config.from_file(_oci_cfg, 'DEFAULT')
 compute = oci.core.ComputeClient(cfg)
 net = oci.core.VirtualNetworkClient(cfg)
 comp = cfg['tenancy']

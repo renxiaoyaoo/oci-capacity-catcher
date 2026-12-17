@@ -23,6 +23,15 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(ns["classify_error"](400, "InvalidParameter", "bad image"), "fatal")
         self.assertEqual(ns["classify_error"](404, "NotAuthorizedOrNotFound", ""), "fatal")
 
+class ShapeSizeTest(unittest.TestCase):
+    def test_flex_shape_sends_size(self):
+        self.assertEqual(ns["shape_size"]({"ocpus": 2, "memory_gbs": 12}), (2.0, 12.0))
+        self.assertEqual(ns["shape_size"]({"ocpus": 4}), (4.0, 12.0))
+        self.assertEqual(ns["shape_size"]({"memory_gbs": 24}), (2.0, 24.0))
+    def test_fixed_shape_sends_no_size(self):
+        self.assertIsNone(ns["shape_size"]({"shape": "VM.Standard.E2.1.Micro"}))
+        self.assertIsNone(ns["shape_size"]({}))
+
 class ConfigTest(unittest.TestCase):
     def test_missing_keys_reported(self):
         with tempfile.TemporaryDirectory() as d:
@@ -48,6 +57,12 @@ class DiscoverPickTest(unittest.TestCase):
         pub = types.SimpleNamespace(prohibit_public_ip_on_vnic=False)
         self.assertIs(ns["pick_subnet"]([priv, pub]), pub)
         self.assertIsNone(ns["pick_subnet"]([priv]))
+
+    def test_size_fields_fixed_shape_omitted(self):
+        ns = self._load()
+        self.assertEqual(ns["size_fields"]("VM.Standard.E2.1.Micro", 2, 12), {})
+        self.assertEqual(ns["size_fields"]("VM.Standard.A1.Flex", 2, 12),
+                         {"ocpus": 2, "memory_gbs": 12})
 
     def test_pick_image_newest(self):
         ns = self._load()

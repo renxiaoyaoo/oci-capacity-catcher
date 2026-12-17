@@ -86,7 +86,12 @@ Required: `instance_name`, `shape`, `image_id`, `subnet_id`,
 `ssh_authorized_keys`, `ads` (availability-domain list), `region`,
 `account` (label recorded in `SUCCESS.json`).
 
-Optional: `ocpus` (2), `memory_gbs` (12), `boot_volume_gbs` (150),
+Optional: `ocpus` and `memory_gbs` (flex shapes only — a
+`shape_config` is sent only when at least one of them is present, the
+other defaulting to 2 OCPUs / 12 GB; omit both for fixed shapes such
+as `VM.Standard.E2.1.Micro`, which OCI rejects if a `shape_config` is
+sent — `discover.py --shape VM.Standard.E2.1.Micro` omits them for
+you), `boot_volume_gbs` (150),
 `interval_seconds` (180), `oci_config` (path to the OCI SDK config file,
 default `oci_config` beside the script). The OCI API key referenced by
 that config stays with the deployer and is never part of this project.

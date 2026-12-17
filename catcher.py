@@ -14,7 +14,9 @@ Configuration is a JSON file supplied by the deployer (path from
 $CATCHER_CONFIG, default arm_catcher.json beside this script). Required
 keys: instance_name, shape, image_id, subnet_id, ssh_authorized_keys,
 ads (list of availability domains), region, account (a label recorded in
-SUCCESS.json). Optional: ocpus (2), memory_gbs (12), boot_volume_gbs
+SUCCESS.json). Optional: ocpus and memory_gbs (flex shapes only; omit
+both for fixed shapes such as VM.Standard.E2.1.Micro, which OCI rejects
+if a shape_config is sent), boot_volume_gbs
 (150), interval_seconds (180), oci_config (path, default oci_config
 beside this script). OCI credentials stay in the deployer's oci_config
 and key files; they are never part of this project.
@@ -33,6 +35,20 @@ def load_config(path=None):
     if missing:
         raise SystemExit(f'catcher config {path} missing required keys: ' + ', '.join(missing))
     return cfg
+
+
+def shape_size(cfg):
+    """(ocpus, memory_gbs) for flex shapes, or None for fixed shapes.
+
+    A shape_config is sent only when the config mentions ocpus or
+    memory_gbs; with neither key the shape is treated as fixed-size
+    (e.g. VM.Standard.E2.1.Micro) and no shape_config is sent, since
+    OCI rejects one for fixed shapes. A lone key keeps the other's
+    default (2 OCPUs / 12 GB).
+    """
+    if 'ocpus' not in cfg and 'memory_gbs' not in cfg:
+        return None
+    return float(cfg.get('ocpus', 2)), float(cfg.get('memory_gbs', 12))
 
 
 def classify_error(status, code, message):
@@ -94,13 +110,14 @@ while True:
     except Exception as e:
         log('existing check err', type(e).__name__, str(e)[:500])
     ad = ads[(attempt - 1) % len(ads)]
+    size = shape_size(C)
     details = oci.core.models.LaunchInstanceDetails(
         availability_domain=ad,
         compartment_id=comp,
         display_name=C['instance_name'],
         shape=C['shape'],
-        shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
-            ocpus=float(C.get('ocpus', 2)), memory_in_gbs=float(C.get('memory_gbs', 12))),
+        shape_config=(oci.core.models.LaunchInstanceShapeConfigDetails(
+            ocpus=size[0], memory_in_gbs=size[1]) if size else None),
         source_details=oci.core.models.InstanceSourceViaImageDetails(
             image_id=C['image_id'], boot_volume_size_in_gbs=int(C.get('boot_volume_gbs', 150))),
         create_vnic_details=oci.core.models.CreateVnicDetails(
@@ -111,7 +128,8 @@ while True:
             is_management_disabled=False, is_monitoring_disabled=False),
     )
     try:
-        log(f"attempt {attempt}: launching {C['instance_name']} {C['shape']} {C.get('ocpus',2)}C/{C.get('memory_gbs',12)}G in {ad}")
+        size_label = f"{size[0]:g}C/{size[1]:g}G" if size else "fixed shape"
+        log(f"attempt {attempt}: launching {C['instance_name']} {C['shape']} {size_label} in {ad}")
         inst = compute.launch_instance(details).data
         log('launch accepted, instance id', inst.id, 'state', inst.lifecycle_state)
         ip = None

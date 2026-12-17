@@ -19,6 +19,17 @@ import argparse, glob, json, os, sys
 
 import oci
 
+# Shapes with a fixed size: OCI rejects a shape_config for these, so
+# the generated config omits ocpus/memory_gbs and catcher.py sends none.
+FIXED_SHAPES = {"VM.Standard.E2.1.Micro"}
+
+
+def size_fields(shape, ocpus, memory_gbs):
+    """Config entries for shape sizing; empty for fixed shapes."""
+    if shape in FIXED_SHAPES:
+        return {}
+    return {"ocpus": ocpus, "memory_gbs": memory_gbs}
+
 
 def pick_subnet(subnets):
     """First subnet that allows public IPs, else None."""
@@ -164,8 +175,7 @@ def main(argv=None):
     config = {
         "instance_name": args.instance_name,
         "shape": args.shape,
-        "ocpus": args.ocpus,
-        "memory_gbs": args.memory_gbs,
+        **size_fields(args.shape, args.ocpus, args.memory_gbs),
         "image_id": image.id,
         "subnet_id": subnet.id,
         "ssh_authorized_keys": ssh_key,
@@ -178,6 +188,9 @@ def main(argv=None):
         json.dump(config, f, indent=2)
         f.write("\n")
     print(f"wrote {args.output}")
+    if args.shape in FIXED_SHAPES:
+        print(f"  note: {args.shape} is a fixed shape; ocpus/memory_gbs "
+              "omitted so no shape_config is sent.")
     print(f"  availability domains: {', '.join(ads)}")
     print(f"  subnet: {subnet.display_name} ({subnet.id})")
     print(f"  image:  {image.display_name} ({image.id})")

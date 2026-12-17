@@ -10,6 +10,32 @@ Inspired by [alexpua/oci-arm-catcher](https://github.com/alexpua/oci-arm-catcher
 (MIT). This is an independent implementation on the official OCI Python
 SDK; no code is shared.
 
+## What you need before starting
+
+Prepare these five things; everything else is discovered for you.
+
+1. **An Oracle Cloud account** whose home region is where you want the
+   instance. Always Free capacity only exists in the home region, and
+   free limits apply per account — check your current allowance in the
+   console before choosing `--ocpus` / `--memory-gbs`.
+2. **A public subnet** in that region. If you have never created
+   networking, use the console's *Networking → Virtual cloud networks →
+   Start VCN Wizard → Create VCN with Internet Connectivity*; it makes
+   the VCN, public subnet and gateway in one pass. `discover.py` finds
+   the subnet for you, but it cannot create one.
+3. **OCI API credentials**: the `oci_config` file plus its `.pem`
+   private key (step 1 of Quick start below).
+4. **An SSH key pair** for logging into the instance once it exists.
+   No key yet: `ssh-keygen -t ed25519` creates one; you pass the
+   `.pub` file to `discover.py` and keep the private half yourself.
+5. **Python 3.11+** (or Docker) on a machine that can stay on. The
+   catcher may retry for hours or days; run it somewhere always-on.
+
+Files you end up with, side by side: `catcher.py`, `discover.py`,
+`oci_config`, your `.pem`, and the generated `arm_catcher.json`.
+The middle three are credentials/configuration — keep them private;
+they are gitignored if you work inside a clone.
+
 ## Quick start
 
 1. **Get OCI API credentials** (one time, in the Oracle Cloud console):
@@ -67,6 +93,21 @@ python3 catcher.py
 docker build -t oci-capacity-catcher .
 docker run -v "$PWD:/app" oci-capacity-catcher
 ```
+
+
+## If it stops with FATAL.txt
+
+`FATAL.txt` holds the OCI error that is not worth retrying. Common ones:
+
+- `NotAuthorizedOrNotFound` — credentials or OCIDs wrong; re-check
+  `oci_config` / `.pem`, then re-run `discover.py --force`.
+- `LimitExceeded` — the requested shape/size exceeds your account
+  limits; lower `--ocpus` / `--memory-gbs` or check free allowance.
+- Image or subnet errors after a region change — OCIDs are regional;
+  re-run `discover.py --force` in the new region.
+
+Delete `FATAL.txt` before restarting; delete `SUCCESS.json` only if you
+want to catch another instance under a new name.
 
 ## License
 
